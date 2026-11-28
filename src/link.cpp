@@ -20,6 +20,33 @@ static StreamBufferHandle_t bleRx;
 static String serialLine, bleLine;
 static File upload;
 static size_t uploadSize = 0, uploadGot = 0;
+static uint32_t uploadCrc = 0;   // running CRC-32 of the bytes written so far
+
+// Standard CRC-32 (zlib/IEEE: poly 0xEDB88320, init 0xFFFFFFFF, final xor). Pass 0 to start;
+// feed the previous result to continue: crc32(crc32(0, a), b) == crc32(0, a+b).
+static uint32_t crc32(uint32_t crc, const uint8_t* p, size_t n) {
+  static uint32_t table[256];
+  if (!table[1]) {
+    for (uint32_t i = 0; i < 256; i++) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+      table[i] = c;
+    }
+  }
+  crc = ~crc;
+  while (n--) crc = table[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
+  return ~crc;
+}
+
+static uint32_t fileCrc(const char* path) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return 0;
+  static uint8_t buf[2048];
+  uint32_t crc = 0;
+  int n;
+  while ((n = f.read(buf, sizeof buf)) > 0) crc = crc32(crc, buf, n);
+  return crc;
+}
 
 struct RxCb : NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* c) override {
@@ -62,7 +89,7 @@ static String stateJson() {
   d["lon"] = prefs.getFloat("lon", DEFAULT_LON);
   d["evn"] = prefs.getString("evn", "TXT");
   d["evt"] = prefs.getString("evt", "");
-  d["art"] = prefs.getString("art", "");
+  d["art"] = prefs.getString("art", "txt");
   d["artSt"] = concertStatus();
   d["timeOk"] = timeValid();
   if (weather.ok) {
@@ -71,7 +98,9 @@ static String stateJson() {
     d["wText"] = weatherText(weather.code);
     d["wCode"] = weather.code;
   }
-  d["gif"] = LittleFS.exists(GIF_PATH) ? (int)LittleFS.open(GIF_PATH).size() : 0;
+  bool hasGif = LittleFS.exists(GIF_PATH);
+  d["gif"] = hasGif ? (int)LittleFS.open(GIF_PATH).size() : 0;
+  d["gifSum"] = hasGif ? prefs.getUInt("gsum", 0) : 0u;   // CRC-32 of the stored GIF
   d["fsTotal"] = (int)LittleFS.totalBytes();
   d["fsUsed"] = (int)LittleFS.usedBytes();
   d["fsFree"] = (int)(LittleFS.totalBytes() - LittleFS.usedBytes());
@@ -150,9 +179,11 @@ static void handle(Port p, String& line) {
     if (uploadSize + FS_RESERVE_BYTES > freeB) {   // fits only once the old GIF is gone
       gifUnload();
       LittleFS.remove(GIF_PATH);
+      prefs.remove("gsum");
     }
     upload = LittleFS.open("/gif.tmp", "w");
     uploadGot = 0;
+    uploadCrc = 0;
     send(p, upload ? reply("ack", "begin", 0) : reply("err", "fs"));
     return;
   }
@@ -166,6 +197,7 @@ static void handle(Port p, String& line) {
       return;
     }
     uploadGot += outLen;
+    uploadCrc = crc32(uploadCrc, buf, outLen);
     if (uploadGot > uploadSize) {   // sender lied about the size; stop before it fills the disk
       upload.close(); LittleFS.remove("/gif.tmp");
       send(p, reply("err", "upload larger than announced"));
@@ -178,8 +210,10 @@ static void handle(Port p, String& line) {
     if (!upload) { send(p, reply("err", "no upload")); return; }
     upload.close();
     if (uploadGot != uploadSize) { LittleFS.remove("/gif.tmp"); send(p, reply("err", "size mismatch")); return; }
+    prefs.remove("gsum");   // if power fails before the new sum is saved, boot recomputes it
     LittleFS.remove(GIF_PATH);
     LittleFS.rename("/gif.tmp", GIF_PATH);
+    prefs.putUInt("gsum", uploadCrc);
     gifReload();
     send(p, reply("ok", "gif saved", uploadGot));
     stateDirty = true;
@@ -188,9 +222,36 @@ static void handle(Port p, String& line) {
   if (cmd == "gif_delete") {
     gifUnload();
     LittleFS.remove(GIF_PATH);
+    prefs.remove("gsum");
     gifReload();
     send(p, reply("ok", "gif deleted"));
     stateDirty = true;
+    return;
+  }
+  if (cmd == "gif_get") {   // page downloads the stored GIF, one requested chunk at a time
+    long off = d["off"] | -1L;
+    long len = d["len"] | 3072L;
+    if (len > 3072) len = 3072;
+    File f = LittleFS.open(GIF_PATH, "r");
+    if (!f) { send(p, reply("err", "no gif")); return; }
+    long size = (long)f.size();
+    if (off < 0 || off >= size || len <= 0) { send(p, reply("err", "bad offset")); return; }
+    static uint8_t raw[3072];
+    if (!f.seek(off)) { send(p, reply("err", "seek")); return; }
+    int n = f.read(raw, min(len, size - off));
+    f.close();
+    if (n <= 0) { send(p, reply("err", "read")); return; }
+    static uint8_t b64[4100];   // base64 of 3072 bytes = 4096 chars + NUL
+    size_t olen = 0;
+    if (mbedtls_base64_encode(b64, sizeof b64, &olen, raw, n) != 0) { send(p, reply("err", "encode")); return; }
+    String s;
+    s.reserve(olen + 96);
+    char head[80];
+    snprintf(head, sizeof head, "{\"type\":\"gifdata\",\"off\":%ld,\"size\":%ld,\"d\":\"", off, size);
+    s += head;
+    s += (const char*)b64;   // mbedtls NUL-terminates the output
+    s += "\"}";
+    send(p, s);
     return;
   }
   send(p, reply("err", "unknown cmd"));
@@ -205,6 +266,11 @@ void linkBegin() {
   bleRx = xStreamBufferCreate(8192, 1);
   serialLine.reserve(4096);
   bleLine.reserve(4096);
+  if (LittleFS.exists(GIF_PATH) && !prefs.isKey("gsum")) {   // e.g. GIF uploaded by older firmware
+    uint32_t c = fileCrc(GIF_PATH);
+    prefs.putUInt("gsum", c);
+    Serial.printf("GIF checksum %08lx\n", (unsigned long)c);
+  }
   NimBLEDevice::init(BLE_NAME);
   NimBLEDevice::setMTU(247);
   NimBLEServer* srv = NimBLEDevice::createServer();

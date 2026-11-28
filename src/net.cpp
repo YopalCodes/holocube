@@ -78,7 +78,7 @@ static time_t etEpoch(const char* s) {   // "YYYY-MM-DDTHH:MM" in Eastern (the d
 }
 
 static bool fetchConcert() {   // returns false on a network error (retry soon)
-  String art = prefs.getString("art", "");
+  String art = prefs.getString("art", "txt");
   if (!art.length()) { cStatus = ""; return true; }
   if (!*cStatus) cStatus = prefs.getString("evt", "").length() ? "" : "Looking up concert dates";
   WiFiClientSecure tls;
@@ -101,7 +101,7 @@ static bool fetchConcert() {   // returns false on a network error (retry soon)
         if (t && t > now - 6 * 3600) {   // show "SHOW TIME!" for 6 h, then move on
           evt = et;
           const char* city = e["city"] | "";
-          if (*city && strlen(artist) + strlen(city) + 3 <= 20) evn = String(artist) + " - " + city;
+          if (*city && strlen(artist) + strlen(city) + 3 <= 40) evn = String(artist) + " - " + city;
           break;
         }
       }

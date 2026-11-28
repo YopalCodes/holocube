@@ -58,4 +58,4 @@
 #define GIF_PATH         "/gif.gif"
 #define GIF_MAX_BYTES    (2 * 1024 * 1024)
 #define FS_RESERVE_BYTES (64 * 1024)   // always keep this much flash free; uploads that would eat into it are refused
-#define BLE_NAME         "HoloCube"
+#define BLE_NAME         "Cubit"

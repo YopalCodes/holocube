@@ -97,7 +97,8 @@ void setup() {
   setRotationCfg(prefs.getUChar("rot", DEFAULT_ROT));
   lcd.fillScreen(TFT_BLACK);
   lcd.setTextDatum(textdatum_t::middle_center);
-  lcd.drawString("HoloCube", lcd.width() / 2, lcd.height() / 2, &fonts::FreeSansBold12pt7b);
+  lcd.drawString("Cubit", lcd.width() / 2, lcd.height() / 2, &fonts::FreeSansBold12pt7b);
+  Serial.println("Cubit starting");
 
   if (!LittleFS.begin(true)) Serial.println("LittleFS mount failed");
   imuBegin();   // prints its own status and keeps retrying in the background
