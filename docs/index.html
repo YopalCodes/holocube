@@ -262,7 +262,7 @@
 
       <!-- Developer: tuning and debugging. Opened with #dev, five taps on the wordmark, or Ctrl+Shift+D. -->
       <div id="devView" class="hide">
-        <div class="devbar"><span>Developer tools</span><button class="link" id="bBack">Back to controls</button></div>
+        <div class="devbar"><span>Developer tools</span><span><button class="link" id="bGG" title="Easter egg">GG</button> <button class="link" id="bBack">Back to controls</button></span></div>
         <section>
           <h2>Alignment</h2>
           <p class="lede">Shows a border and crosshair on the screen. Nudge until the crosshair sits in the middle and all four border lines look equally close to the edges. Each step moves the image 1 pixel, about 0.1 mm, and is saved right away.</p>
@@ -965,7 +965,8 @@ ggEl.onclick = () => {
     { duration: reduceMotion() ? 0 : 900, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' })
     .onfinish = () => { dvdStop(); eggOn(); };
 };
-// Ways in (developer mode only): Ctrl+Shift+G toggles it, typing "gangly" outside a text box, or holding the cube ~1 s (phones)
+// Ways in (developer mode only): Ctrl+Shift+G toggles it, typing "gangly" outside a text box, holding the cube ~1 s
+// (phones), or the GG button in the developer tools bar
 let typed = '';
 addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && (e.key === 'G' || e.key === 'g') && devMode) { e.preventDefault(); ggEl.hidden ? dvdStart() : dvdStop(); }
@@ -975,16 +976,22 @@ addEventListener('keydown', e => {
     if (typed === 'gangly' && devMode) { typed = ''; dvdStart(); }
   }
 });
+$('bGG').onclick = () => dvdStart();
 {
+  // Touch: touch events, because a phone turns the slightest finger drift into a scroll and cancels the
+  // pointer events. Mouse: pointer events. Android's own long-press (contextmenu) counts too.
   const stage = $('stage'); let hold = null;
   const cancel = () => { clearTimeout(hold?.t); hold = null; };
-  stage.addEventListener('pointerdown', e => {
-    if (!devMode || e.button > 0) return;
-    cancel(); hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { hold = null; navigator.vibrate?.(30); dvdStart(); }, 1000) };
-  });
-  stage.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) cancel(); });
-  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) stage.addEventListener(ev, cancel);
-  stage.addEventListener('contextmenu', e => { if (devMode) e.preventDefault(); });   // no long-press menu on phones
+  const fire = () => { cancel(); navigator.vibrate?.(30); dvdStart(); };
+  const start = (x, y) => { if (!devMode) return; cancel(); hold = { x, y, t: setTimeout(fire, 900) }; };
+  const move = (x, y) => { if (hold && Math.hypot(x - hold.x, y - hold.y) > 24) cancel(); };
+  stage.addEventListener('touchstart', e => e.touches.length === 1 ? start(e.touches[0].clientX, e.touches[0].clientY) : cancel(), { passive: true });
+  stage.addEventListener('touchmove', e => move(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+  for (const ev of ['touchend', 'touchcancel']) stage.addEventListener(ev, cancel);
+  stage.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && e.button === 0) start(e.clientX, e.clientY); });
+  stage.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') move(e.clientX, e.clientY); });
+  for (const ev of ['pointerup', 'pointerleave']) stage.addEventListener(ev, e => { if (e.pointerType === 'mouse') cancel(); });
+  stage.addEventListener('contextmenu', e => { if (!devMode) return; e.preventDefault(); if (e.pointerType !== 'mouse' && ggEl.hidden) fire(); });
 }
 
 // Returns true when the canvas changed, so the 3D texture is only re-uploaded then.
