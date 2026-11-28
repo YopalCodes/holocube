@@ -1,6 +1,6 @@
 {
-  "_help": "Shows the APIs miss (Korea/Japan dates, fan meetings). Key = artist slug from artists.json. et = start time in US Eastern, YYYY-MM-DDTHH:MM. Past entries are dropped automatically.",
+  "_help": "Shows Bandsintown misses. Key = artist slug from artists.json. et = start time in US Eastern, YYYY-MM-DDTHH:MM. country must be \"United States\" or the show is dropped. Past entries are dropped automatically.",
   "example-slug": [
-    {"et": "2027-01-15T05:00", "city": "Seoul", "venue": "KSPO Dome"}
+    {"et": "2027-01-15T19:00", "city": "Raleigh", "country": "United States", "venue": "Lenovo Center"}
   ]
 }

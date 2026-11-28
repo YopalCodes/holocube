@@ -30,8 +30,14 @@ OUT = ROOT / "docs" / "concerts"
 KEY = os.environ.get("TM_API_KEY", "").strip()
 APIFY = os.environ.get("APIFY_TOKEN", "").strip()
 APIFY_TASK = os.environ.get("APIFY_TASK", "").strip()   # a saved Apify task to run instead of the actor below
+# Apify spending limits (the account has $5 a month). One run is cut off at APIFY_RUN_CAP_USD; a run is
+# skipped when the billing cycle's usage plus that cap would pass APIFY_BUDGET_USD, or when usage is ahead
+# of an even pace through the cycle (so extra manual runs can't use up the month early).
+APIFY_BUDGET_USD = float(os.environ.get("APIFY_BUDGET_USD") or 4.5)
+APIFY_RUN_CAP_USD = float(os.environ.get("APIFY_RUN_CAP_USD") or 0.15)
+APIFY_EVENT_USD = 0.0012   # solidcode/bandsintown-scraper: ~$1.20 per 1,000 events
 # Only keep shows in these countries (comma-separated, e.g. "United States"); empty = everywhere.
-# Applies to Bandsintown/Ticketmaster results; concerts/manual.json entries are always kept.
+# Applies to every source; manual.json entries need "country" too (e.g. "United States").
 _ALIASES = {"unitedstates": {"unitedstates", "unitedstatesofamerica", "us", "usa"}}
 COUNTRIES = set().union(*([_ALIASES.get(n, {n}) for n in
                            (re.sub(r"[^a-z0-9&]", "", c.casefold()) for c in os.environ.get("CONCERT_COUNTRIES", "").split(","))
@@ -133,20 +139,51 @@ def _get(d, *paths):
     return None
 
 
+def apify_budget_ok():
+    """True when one more capped run fits this billing cycle's budget and pace. If usage can't be
+    read, the run goes ahead: the per-run cap still bounds it."""
+    try:
+        req = urllib.request.Request("https://api.apify.com/v2/users/me/limits", headers={**UA, "Authorization": f"Bearer {APIFY}"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            d = json.load(r)["data"]
+        used = float(d["current"]["monthlyUsageUsd"])
+        cyc = d.get("monthlyUsageCycle") or {}
+        start, end = (datetime.fromisoformat(cyc[k].replace("Z", "+00:00")) for k in ("startAt", "endAt"))
+    except Exception as e:
+        print(f"  Apify usage unknown ({e}); running with the ${APIFY_RUN_CAP_USD} per-run cap", file=sys.stderr)
+        return True
+    now = datetime.now(timezone.utc)
+    frac = min(1, max(0, (now - start) / (end - start)))
+    pace = APIFY_BUDGET_USD * frac + APIFY_RUN_CAP_USD   # allowance so far, plus today's run
+    print(f"  Apify usage this cycle: ${used:.2f} of ${APIFY_BUDGET_USD:.2f} budget (pace allows ${pace:.2f}, cycle ends {end:%b %d})")
+    if used + APIFY_RUN_CAP_USD > APIFY_BUDGET_USD:
+        print("  Skipping Bandsintown: this run could go over the monthly budget; keeping the last dates")
+        return False
+    if used > pace:
+        print("  Skipping Bandsintown: spending is ahead of pace this cycle; keeping the last dates")
+        return False
+    return True
+
+
 def bandsintown_events(artists):
     """One Apify run for all opted-in artists. Returns {artist slug: [events]}; raises on failure.
 
     With APIFY_TASK set, runs that saved Apify task with its own input; otherwise calls the
     solidcode/bandsintown-scraper actor with the opted-in artists."""
     auth = {**UA, "Authorization": f"Bearer {APIFY}", "Content-Type": "application/json"}
-    if APIFY_TASK:   # the task's saved input decides which artists are scraped
+    # Hard per-run cost cap: Apify stops charging (and the actor stops) at this amount or item count
+    cap = f"&maxTotalChargeUsd={APIFY_RUN_CAP_USD}&maxItems={int(APIFY_RUN_CAP_USD / APIFY_EVENT_USD)}"
+    if APIFY_TASK:
+        # A body sent to a task run overrides those fields of its saved input, so artists.json
+        # decides who is scraped and the task keeps its other settings.
         base = f"https://api.apify.com/v2/actor-tasks/{APIFY_TASK}"
-        req = urllib.request.Request(base + "/run-sync-get-dataset-items?timeout=280", data=b"{}", method="POST", headers=auth)
+        body = json.dumps({"artists": [a["name"] for a in artists]})
+        req = urllib.request.Request(base + "/run-sync-get-dataset-items?timeout=280" + cap, data=body.encode(), method="POST", headers=auth)
     else:
         base = APIFY_ACTOR.rsplit("/", 1)[0]
         body = json.dumps({"artists": [a["name"] for a in artists], "queryType": "events",
                            "dateFilter": "upcoming", "includeEventDetails": False, "maxResults": 60 * len(artists)})
-        req = urllib.request.Request(APIFY_ACTOR + "?timeout=280", data=body.encode(), method="POST", headers=auth)
+        req = urllib.request.Request(APIFY_ACTOR + "?timeout=280" + cap, data=body.encode(), method="POST", headers=auth)
     with urllib.request.urlopen(req, timeout=300) as r:
         rows = json.load(r)
 
@@ -243,7 +280,9 @@ def main():
     bit, bit_failed = {}, False
     # With a saved task, every tracked artist the task returns is used; otherwise only "apify": true ones.
     bit_artists = [a for artists in labels.values() for a in artists if APIFY_TASK or a.get("apify")]
-    if APIFY and bit_artists:
+    if APIFY and bit_artists and not apify_budget_ok():
+        bit_failed = True   # same as a failed run: every artist keeps their last dates
+    elif APIFY and bit_artists:
         try:
             bit = bandsintown_events(bit_artists)
         except urllib.error.HTTPError as e:
@@ -271,9 +310,9 @@ def main():
                     print(f"  {a['short']}: {e}", file=sys.stderr)
                     if old.exists() and not events:
                         events = json.loads(old.read_text(encoding="utf-8")).get("events", [])
-            if COUNTRIES:
-                events = [e for e in events if norm(e.get("country", "")) in COUNTRIES]
             events += [dict(e, url=e.get("url", "")) for e in manual.get(a["slug"], [])]
+            if COUNTRIES:   # a show outside these countries, or with no country listed, is dropped
+                events = [e for e in events if norm(e.get("country", "")) in COUNTRIES]
             # Same show from two sources: same city within 3 hours (sources round start times differently).
             uniq = []
             for e in sorted(events, key=lambda e: e["et"]):
