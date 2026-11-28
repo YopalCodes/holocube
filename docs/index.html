@@ -200,13 +200,13 @@
 
         <section>
           <h2>GIF</h2>
-          <p class="lede">Pick a GIF, an image, or a video. For a TikTok, use Share, then Save video, and pick the file here. Clips of 5 to 8 seconds fit best.</p>
+          <p class="lede">Pick a GIF, an image, or a video (MP4 or MOV). Videos turn into a GIF automatically, and again whenever you change a setting. For a TikTok, use Share, then Save video, and pick the file here. Clips of 5 to 8 seconds fit best.</p>
           <div class="storage">
             <div class="head"><span>Storage on your Cubit</span><span id="stText" class="mut"></span></div>
             <div class="meter" role="meter" aria-label="Storage used on your Cubit"><div id="stGif" title="Current GIF"></div><div id="stOther" title="Other files"></div><div id="stNew" title="New GIF"></div></div>
             <div id="stWarn" class="mut"></div>
           </div>
-          <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp,video/*" aria-label="Choose a GIF, image, or video">
+          <input type="file" id="gifFile" accept="image/gif,image/png,image/jpeg,image/webp,video/*,video/mp4,video/quicktime,.mp4,.mov,.m4v" aria-label="Choose a GIF, image, or video (MP4 or MOV)">
           <div id="opts" class="hide">
             <div class="optwrap">
               <canvas id="cropPrev" width="240" height="240" aria-label="Crop preview"></canvas>
@@ -219,7 +219,6 @@
               </div>
             </div>
             <p class="note">Black is see-through in the glass cube. Raise "Black out background" to make dark areas vanish so the subject floats.</p>
-            <div class="actions"><button id="bConv">Convert</button></div>
           </div>
           <div class="actions"><img id="preview" alt="Converted GIF"><span id="gifInfo" class="mut"></span></div>
           <progress id="prog" value="0" max="1" class="hide"></progress>
@@ -527,7 +526,7 @@ $('bDelYes').onclick = async () => {
 };
 
 // ---- GIF: decode any image or video, crop to 240x240, re-encode; drop frames until under size cap ----
-let srcFile = null, srcVideo = null, srcStill = null;
+let srcFile = null, srcVideo = null, convVideo = null, srcStill = null;
 const cv = new OffscreenCanvas(SIZE, SIZE), ctx = cv.getContext('2d', { willReadFrequently: true });
 
 // Cover-crop: the overflowing axis is positioned by the crop slider (0 = top/left, 100 = bottom/right).
@@ -544,11 +543,12 @@ function grab(c) {
 }
 const seek = (v, t) => new Promise(r => { const done = () => { clearTimeout(to); r(); }, to = setTimeout(done, 1500); v.onseeked = done; v.currentTime = t; });
 
-async function imageFrames(file) {
+async function imageFrames(file, stale) {
   const dec = new ImageDecoder({ data: await file.arrayBuffer(), type: file.type || 'image/gif' });
   await dec.tracks.ready;
   const total = dec.tracks.selectedTrack.frameCount, frames = [];
   for (let i = 0; i < total; i++) {
+    if (stale()) return null;
     const { image } = await dec.decode({ frameIndex: i });
     drawCover(ctx, image, image.displayWidth, image.displayHeight);
     frames.push({ data: grab(ctx).data, delay: Math.max(20, (image.duration || 100000) / 1000) });
@@ -557,10 +557,11 @@ async function imageFrames(file) {
   return frames;
 }
 
-async function videoFrames(v) {
+async function videoFrames(v, stale) {
   const start = Math.min(+$('vStart').value, v.duration - 0.1), len = Math.min(+$('vLen').value, v.duration - start);
   const fps = +$('vFps').value, n = Math.max(1, Math.floor(len * fps)), frames = [];
   for (let i = 0; i < n; i++) {
+    if (stale()) return null;
     await seek(v, start + i / fps);
     drawCover(ctx, v, v.videoWidth, v.videoHeight);
     frames.push({ data: grab(ctx).data, delay: 1000 / fps });
@@ -588,10 +589,13 @@ async function schedulePreview() {
 }
 for (const id of ['vStart', 'vLen', 'vCrop', 'vCut']) $(id).oninput = schedulePreview;
 
-async function convert() {
-  const frames = srcVideo ? await videoFrames(srcVideo) : await imageFrames(srcFile);
+async function convert(stale) {
+  const frames = srcVideo ? await videoFrames(convVideo, stale) : await imageFrames(srcFile, stale);
+  if (!frames) return null;
   $('gifInfo').textContent = 'Encoding…';
   for (let step = Math.max(1, Math.ceil(frames.length / 90)); ; step++) {
+    await new Promise(r => setTimeout(r));   // let the page breathe between passes
+    if (stale()) return null;
     const g = GIFEncoder();
     for (let i = 0; i < frames.length; i += step) {
       const f = frames[i], pal = quantize(f.data, 256, { format: 'rgb565' });
@@ -604,36 +608,61 @@ async function convert() {
   }
 }
 
+// Converting is automatic: right after a file is picked, and again shortly after any setting changes.
+// A newer conversion makes an older one stop where it is.
+let convJob = 0, convTimer = 0;
 async function runConvert() {
-  $('bGif').disabled = $('bConv').disabled = true; $('gifInfo').textContent = 'Converting…';
+  const my = ++convJob, stale = () => my !== convJob;
+  gifBytes = null; $('bGif').disabled = true; $('gifInfo').textContent = 'Converting…';
   try {
-    const { out, frames } = await convert();
+    const r = await convert(stale);
+    if (!r || stale()) return;
+    const { out, frames } = r;
     gifBytes = out;
     $('preview').src = URL.createObjectURL(new Blob([out], { type: 'image/gif' })); $('preview').style.display = 'block';
     $('gifInfo').textContent = `Ready to upload: ${frames} frames, ${(out.length / 1024).toFixed(0)} KB.`;
     renderStorage();
-  } catch (err) { $('gifInfo').textContent = 'Could not convert: ' + err.message; }
-  $('bConv').disabled = false;
+  } catch (err) { if (!stale()) $('gifInfo').textContent = 'Could not convert: ' + err.message; }
 }
-$('bConv').onclick = runConvert;
+function scheduleConvert() {
+  if (!srcVideo && !srcStill && !srcFile) return;
+  clearTimeout(convTimer); convJob++;   // stop a conversion that's running with the old settings
+  $('gifInfo').textContent = 'Settings changed, converting again…';
+  convTimer = setTimeout(runConvert, 500);
+}
+for (const id of ['vStart', 'vLen', 'vCrop', 'vCut']) $(id).addEventListener('change', scheduleConvert);
+$('vFps').onchange = scheduleConvert;
 
+// iPhone MOVs are often HEVC, which only some browsers and computers can decode
+const unplayable = f => /\.mov$/i.test(f.name) || f.type === 'video/quicktime'
+  ? "this browser can't decode that MOV (iPhone videos are often HEVC). Try Safari, or on the iPhone set Settings > Camera > Formats > Most Compatible, or save it as MP4"
+  : "this browser can't play that video format. Try an MP4 (H.264)";
 $('gifFile').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   if (srcVideo) URL.revokeObjectURL(srcVideo.src);
-  srcFile = f; srcVideo = srcStill = null; gifBytes = null;
+  clearTimeout(convTimer); convJob++;
+  srcFile = f; srcVideo = convVideo = srcStill = null; gifBytes = null;
   $('bGif').disabled = true; $('preview').style.display = 'none'; $('gifInfo').textContent = 'Loading…';
   const isVideo = f.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(f.name);
   $('opts').classList.remove('hide'); $('opts').classList.toggle('video', isVideo);
   try {
     if (isVideo) {
-      const v = document.createElement('video');
-      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = URL.createObjectURL(f);
-      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("this browser can't play that video format (try MP4)")); });
-      srcVideo = v;
+      // Two players on the same file: one for the crop preview, one the converter seeks through
+      const url = URL.createObjectURL(f);
+      const load = () => new Promise((res, rej) => {
+        const v = document.createElement('video');
+        v.muted = true; v.playsInline = true; v.preload = 'auto';
+        v.onloadeddata = () => res(v);
+        v.onerror = () => rej(new Error(unplayable(f)));
+        v.src = url;
+      });
+      const [v, v2] = await Promise.all([load(), load()]);
+      if (!v.videoWidth || !v.videoHeight) throw new Error(unplayable(f));   // e.g. HEVC: audio loads, picture doesn't
+      srcVideo = v; convVideo = v2;
       $('vStart').max = Math.max(0, v.duration - 1).toFixed(1); $('vStart').value = 0;
       $('vLen').max = Math.min(15, Math.max(1, v.duration)); $('vLen').value = Math.min(6, v.duration).toFixed(1);
-      $('gifInfo').textContent = `Video ${v.duration.toFixed(1)} s, ${v.videoWidth}×${v.videoHeight}. Pick the clip, then Convert.`;
       await drawCropPreview();
+      await runConvert();
     } else {
       srcStill = await createImageBitmap(f);
       await drawCropPreview();
