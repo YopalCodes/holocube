@@ -149,6 +149,7 @@
   #gg { position:fixed; left:0; top:0; z-index:1000; width:clamp(96px, 14vw, 150px); aspect-ratio:1; padding:0; border:0;
         background:none; cursor:pointer; border-radius:50%; will-change:transform }
   #gg[hidden] { display:none }
+  .stage { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none }   /* holding the cube opens the egg, not a menu */
   #gg img { display:block; width:100%; height:100%; border-radius:50%; pointer-events:none;
             filter:drop-shadow(0 0 10px var(--glow, #4fd3e3)) drop-shadow(0 6px 14px rgba(0,0,0,.35)); transition:filter .3s }
   #gg:focus-visible { outline:3px solid var(--act); outline-offset:4px }
@@ -926,10 +927,27 @@ ggEl.onclick = () => {
     { duration: reduceMotion() ? 0 : 900, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' })
     .onfinish = () => { dvdStop(); eggOn(); };
 };
+// Ways in (developer mode only): Ctrl+Shift+G toggles it, typing "gangly" outside a text box, or holding the cube ~1 s (phones)
+let typed = '';
 addEventListener('keydown', e => {
   if (e.ctrlKey && e.shiftKey && (e.key === 'G' || e.key === 'g') && devMode) { e.preventDefault(); ggEl.hidden ? dvdStart() : dvdStop(); }
   else if (e.key === 'Escape' && egg.on) eggOff();
+  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest?.('input, textarea, select, [contenteditable]')) {
+    typed = (typed + e.key.toLowerCase()).slice(-6);
+    if (typed === 'gangly' && devMode) { typed = ''; dvdStart(); }
+  }
 });
+{
+  const stage = $('stage'); let hold = null;
+  const cancel = () => { clearTimeout(hold?.t); hold = null; };
+  stage.addEventListener('pointerdown', e => {
+    if (!devMode || e.button > 0) return;
+    cancel(); hold = { x: e.clientX, y: e.clientY, t: setTimeout(() => { hold = null; navigator.vibrate?.(30); dvdStart(); }, 1000) };
+  });
+  stage.addEventListener('pointermove', e => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 12) cancel(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) stage.addEventListener(ev, cancel);
+  stage.addEventListener('contextmenu', e => { if (devMode) e.preventDefault(); });   // no long-press menu on phones
+}
 
 // Returns true when the canvas changed, so the 3D texture is only re-uploaded then.
 function drawPreview(now) {
