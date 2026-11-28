@@ -960,6 +960,10 @@ async function init3d() {
     const edges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .9, toneMapped: false }));
     edges.renderOrder = 6;
     const glass = new THREE.Group(); glass.position.set(CUBE.x, CUBE.y, cz); glass.add(gBack, gFront, edges); dev.add(glass);
+    // Opaque floor under the glass (the display panel), so the board and USB-C port below don't show through
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(CUBE.s + .4, CUBE.s + .4),
+      new THREE.MeshStandardMaterial({ color: 0x07090c, roughness: .35, metalness: .2 }));
+    floor.position.set(CUBE.x, CUBE.y, CUBE.z0 + .05); dev.add(floor);
 
     // The floating image: the #scr canvas on an upright plane in the middle of the cube, added so black vanishes
     const tex = new THREE.CanvasTexture($('scr'));
