@@ -734,10 +734,24 @@ async function useGif(bytes, sum) {
   shownGif?.frames?.forEach(f => f.bmp.close());
   shownGif = next; screenDirty = true; updateCaption();
 }
+// The browser keeps the last GIF_KEEP GIFs, so switching back to an earlier one needs no copy from the Cubit.
+// Recency lives in localStorage (newest first); the bytes live in IndexedDB keyed by CRC-32.
+const GIF_KEEP = 10;
+function touchGif(sum) {   // mark as most recent; returns the sums that fell off the end
+  let order = [];
+  try { order = JSON.parse(localStorage.getItem('cubit.gifOrder') || '[]'); } catch {}
+  order = [sum, ...order.filter(s => s !== sum)];
+  const drop = order.slice(GIF_KEEP);
+  try { localStorage.setItem('cubit.gifOrder', JSON.stringify(order.slice(0, GIF_KEEP))); } catch {}
+  return drop;
+}
 function cacheGif(bytes) {
   const sum = crc32(bytes);
   useGif(bytes, sum);
-  idb('readwrite', s => s.clear()).then(() => idb('readwrite', s => s.put(bytes, sum))).catch(() => {});
+  const drop = touchGif(sum);
+  idb('readwrite', s => s.put(bytes, sum))
+    .then(() => Promise.all(drop.map(k => idb('readwrite', s => s.delete(k)))))
+    .catch(() => {});
 }
 let gifJob = null, gifPartial = null, gifFailed = 0;
 function syncGif() {
@@ -750,7 +764,7 @@ function syncGif() {
 }
 async function runGifJob(job) {
   const cached = await idb('readonly', s => s.get(job.sum)).catch(() => null);
-  if (cached && crc32(cached) === job.sum) { await useGif(cached, job.sum); return; }
+  if (cached && crc32(cached) === job.sum) { touchGif(job.sum); await useGif(cached, job.sum); return; }
   if (gifPartial?.sum !== job.sum) gifPartial = { sum: job.sum, buf: new Uint8Array(job.size), off: 0 };
   const p = gifPartial;
   const stale = () => job.abort || !link || appName() !== 'GIF Player' || (state.gifSum >>> 0) !== job.sum;
