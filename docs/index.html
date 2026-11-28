@@ -295,14 +295,6 @@
         </section>
 
         <section>
-          <h2>GIF sharing</h2>
-          <p class="lede">With a GitHub token here, every GIF you upload from this browser is also saved to the <code>gifs</code> branch of the repo (the last 10 are kept), so any browser or phone shows your Cubit's GIF right away instead of copying it over Bluetooth. Saved GIFs are public, like the repo. Viewing needs no token; only the browser you upload from does.</p>
-          <p class="note">Make one at GitHub &gt; Settings &gt; Developer settings &gt; Fine-grained tokens: only this repository, permission Contents: Read and write. It stays in this browser only.</p>
-          <div class="cmdrow"><input id="ghToken" type="password" placeholder="github_pat_…" aria-label="GitHub token" autocomplete="off" spellcheck="false"><button id="bGhSave">Save token</button></div>
-          <div class="actions"><button id="bGhShare" class="ghost">Save the Cubit's current GIF to GitHub</button><button id="bGhClear" class="ghost">Remove token</button><span id="ghSt" class="mut"></span></div>
-        </section>
-
-        <section>
           <h2>Send a command</h2>
           <p class="lede">One JSON object per line, as in the protocol in the README. Replies appear in the log below.</p>
           <div class="cmdrow"><input id="rawCmd" value='{"cmd":"info"}' aria-label="Command JSON" spellcheck="false"><button id="bRaw">Send</button></div>
@@ -700,7 +692,6 @@ $('bGif').onclick = async () => {
     await cmd({ cmd: 'gif_end' }, true);
     $('gifInfo').textContent = 'Uploaded. Your Cubit is playing it now.';
     cacheGif(b);
-    ghShare(b);
     gifBytes = null;
     const gi = state?.apps.indexOf('GIF Player'); if (gi >= 0) cmd({ cmd: 'app', i: gi });
   } catch (e) { $('gifInfo').textContent = 'Upload failed: ' + e.message; }
@@ -748,82 +739,6 @@ function cacheGif(bytes) {
   useGif(bytes, sum);
   idb('readwrite', s => s.clear()).then(() => idb('readwrite', s => s.put(bytes, sum))).catch(() => {});
 }
-// ---- GIF sharing through GitHub: the gifs branch holds <crc32>.gif files plus index.json (newest first).
-// Anyone reads them from raw.githubusercontent.com; saving needs a fine-grained token kept in this browser.
-const GH = { repo: 'YopalCodes/holocube', branch: 'gifs', keep: 10 };
-const hex8 = n => (n >>> 0).toString(16).padStart(8, '0');
-const ghRaw = sum => `https://raw.githubusercontent.com/${GH.repo}/${GH.branch}/${hex8(sum)}.gif`;
-const ghToken = () => { try { return localStorage.getItem('cubit.ghToken') || ''; } catch { return ''; } };
-async function gh(path, opt = {}) {
-  const r = await fetch(`https://api.github.com/repos/${GH.repo}${path ? '/' + path : ''}`, { ...opt,
-    headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${ghToken()}`, 'Content-Type': 'application/json' } });
-  if (r.status === 404 && opt.allow404) return null;
-  if (!r.ok) throw new Error(`GitHub ${r.status}: ${(await r.json().catch(() => ({}))).message || r.statusText}`);
-  return r.json();
-}
-async function ghFetchGif(sum) {   // -> bytes, or null when it isn't there
-  try {
-    const r = await fetch(ghRaw(sum), { cache: 'no-cache' });
-    if (!r.ok) return null;
-    const b = new Uint8Array(await r.arrayBuffer());
-    return crc32(b) === sum ? b : null;
-  } catch { return null; }
-}
-const b64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
-// Each save is a new parentless commit, so the branch holds only the last GH.keep GIFs and the repo doesn't grow.
-async function ghSaveGif(bytes) {
-  if (!ghToken()) return 'no token';
-  const sum = crc32(bytes), name = hex8(sum) + '.gif';
-  const ref = await gh(`git/ref/heads/${GH.branch}`, { allow404: true });
-  let index = [];
-  const files = {};
-  if (ref) {
-    const commit = await gh(`git/commits/${ref.object.sha}`);
-    const tree = await gh(`git/trees/${commit.tree.sha}`);
-    for (const t of tree.tree) files[t.path] = t.sha;
-    if (files['index.json']) try { index = JSON.parse(atob((await gh(`git/blobs/${files['index.json']}`)).content.replace(/\n/g, ''))); } catch {}
-    if (index[0]?.file === name) return 'already saved';
-  }
-  index = [{ file: name, sum, size: bytes.length, at: new Date().toISOString() },
-           ...index.filter(e => e.file !== name && files[e.file])].slice(0, GH.keep);
-  const blob = files[name] ? { sha: files[name] } : await gh('git/blobs', { method: 'POST', body: JSON.stringify({ content: b64(bytes), encoding: 'base64' }) });
-  const idx = await gh('git/blobs', { method: 'POST', body: JSON.stringify({ content: JSON.stringify(index, null, 1), encoding: 'utf-8' }) });
-  const tree = await gh('git/trees', { method: 'POST', body: JSON.stringify({ tree: [
-    { path: 'index.json', mode: '100644', type: 'blob', sha: idx.sha },
-    ...index.map(e => ({ path: e.file, mode: '100644', type: 'blob', sha: e.file === name ? blob.sha : files[e.file] }))] }) });
-  const commit = await gh('git/commits', { method: 'POST', body: JSON.stringify({ message: `GIF ${name}`, tree: tree.sha, parents: [] }) });
-  if (ref) await gh(`git/refs/heads/${GH.branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha, force: true }) });
-  else await gh('git/refs', { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${GH.branch}`, sha: commit.sha }) });
-  return 'saved';
-}
-function ghShare(bytes) {
-  if (!ghToken()) return;
-  $('ghSt').textContent = 'Saving the GIF to GitHub…';
-  ghSaveGif(bytes).then(
-    r => { $('ghSt').textContent = r === 'saved' ? 'GIF saved to GitHub. Other browsers load it from there.' : r === 'already saved' ? 'This GIF is already on GitHub.' : ''; },
-    e => { $('ghSt').textContent = 'Not saved to GitHub: ' + e.message; });
-}
-function ghRenderToken() {
-  const t = ghToken();
-  $('ghToken').value = ''; $('ghToken').placeholder = t ? 'Token saved (hidden)' : 'github_pat_…';
-  $('bGhClear').disabled = $('bGhShare').disabled = !t;
-}
-$('bGhSave').onclick = () => {
-  const t = $('ghToken').value.trim(); if (!t) return;
-  try { localStorage.setItem('cubit.ghToken', t); } catch {}
-  ghRenderToken();
-  gh('').then(r => { $('ghSt').textContent = r.permissions?.push ? 'Token saved. New uploads go to GitHub too.' : "Token saved, but it can't write to this repo. Give it Contents: Read and write."; },
-              e => { $('ghSt').textContent = 'Token saved, but GitHub refused it: ' + e.message; });
-};
-$('bGhClear').onclick = () => { try { localStorage.removeItem('cubit.ghToken'); } catch {} ghRenderToken(); $('ghSt').textContent = 'Token removed from this browser.'; };
-$('bGhShare').onclick = async () => {
-  const sum = state?.gifSum >>> 0;
-  const bytes = sum ? await idb('readonly', s => s.get(sum)).catch(() => null) : null;
-  if (!bytes || crc32(bytes) !== sum) { $('ghSt').textContent = "Open the GIF Player first so this page has a copy of the Cubit's GIF."; return; }
-  ghShare(bytes);
-};
-ghRenderToken();
-
 let gifJob = null, gifPartial = null, gifFailed = 0;
 function syncGif() {
   const want = state && state.gif && state.gifSum ? state.gifSum >>> 0 : 0;
@@ -836,10 +751,6 @@ function syncGif() {
 async function runGifJob(job) {
   const cached = await idb('readonly', s => s.get(job.sum)).catch(() => null);
   if (cached && crc32(cached) === job.sum) { await useGif(cached, job.sum); return; }
-  job.from = 'github'; updateCaption();
-  const shared = await ghFetchGif(job.sum);
-  if (shared) { cacheGif(shared); return; }
-  job.from = 'cubit';
   if (gifPartial?.sum !== job.sum) gifPartial = { sum: job.sum, buf: new Uint8Array(job.size), off: 0 };
   const p = gifPartial;
   const stale = () => job.abort || !link || appName() !== 'GIF Player' || (state.gifSum >>> 0) !== job.sum;
@@ -858,7 +769,6 @@ async function runGifJob(job) {
     gifPartial = null;
     if (crc32(p.buf) !== job.sum) throw new Error("the copy didn't match");
     cacheGif(p.buf);
-    ghShare(p.buf);   // next time, every browser gets it from GitHub
   } catch (e) {
     if (stale()) return;
     gifFailed = job.sum; gifPartial = null;
@@ -869,10 +779,7 @@ function updateCaption() {
   if (!state) return;
   if (egg.on && state.egg) { $('scrNote').textContent = 'Showing GG. Switch apps to end it.'; return; }
   const app = appName();
-  if (gifJob && app === 'GIF Player') {
-    $('scrNote').textContent = gifJob.from === 'github' ? 'Loading the GIF from GitHub…' : `Copying the GIF from your Cubit to show it here, ${gifJob.pct}% done.`;
-    return;
-  }
+  if (gifJob && app === 'GIF Player') { $('scrNote').textContent = `Copying the GIF from your Cubit to show it here, ${gifJob.pct}% done.`; return; }
   if (app === 'GIF Player' && gifFailed && gifFailed === (state.gifSum >>> 0)) return;
   $('scrNote').textContent = app === 'GIF Player' && shownGif && shownGif.sum === (state.gifSum >>> 0)
     ? 'Showing the GIF Player with the GIF from your Cubit.'
