@@ -876,7 +876,7 @@ function drawPreview(now) {
 // ---- The 3D Cubit (three.js). Model units are millimetres, Z up, as exported. ----
 const FRONT = 1;   // +1: the floating image faces model +Y, the side away from the USB cable. Set -1 to flip it.
 const CUBE = { x: 49.8, y: 41.75, z0: 15.5, s: 25.4 }, SCREEN_MM = 23.4, PLUG_MM = 20;
-const VIEW = -0.62;   // the fixed three-quarter turn while connected (radians around the vertical axis)
+const VIEW = -0.35;   // the fixed three-quarter turn while connected (radians around the vertical axis)
 const anim = { theta: VIEW - 1.2, spin: true, plug: 0, screen: 0, frame: 0 };   // frame: 0 = intro framing, 1 = connected
 const ease = { inOut: p => p < .5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2, out: p => 1 - (1 - p) ** 3, sine: p => -(Math.cos(Math.PI * p) - 1) / 2 };
 const tweens = new Map();
