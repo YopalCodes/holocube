@@ -873,7 +873,7 @@ function drawGifFrame(now) {
 }
 // ---- Developer easter egg. Ctrl+Shift+G (developer mode only) sets the group picture bouncing like a DVD logo;
 // each click pops it and speeds it up, the third sends it into the cube, which then spins it like a thick coin
-// (the back face is the mirror image). Esc puts the cube back. When connected, the Cubit shows it too
+// (both faces read the right way round). Esc puts the cube back. When connected, the Cubit shows it too
 // (cmd "gg", a hidden app); switching apps there, by tilting or from this page, ends it on both.
 const egg = { on: false, t0: 0, prevSpin: true, img: new Image() };
 egg.img.src = 'img/gg.png';
@@ -890,10 +890,10 @@ function drawEgg(now) {
     scr.fillStyle = `hsl(38 30% ${l}%)`;
     scr.beginPath(); scr.ellipse(x, 0, rx, R, 0, 0, 7); scr.fill();
   }
-  // Whichever face points at the viewer; a negative x-scale shows the mirrored back
+  // Whichever face points at the viewer; both faces carry the picture the right way round
   scr.translate(Math.sign(c || 1) * T / 2 * s, 0);
   scr.beginPath(); scr.ellipse(0, 0, rx, R, 0, 0, 7); scr.clip();
-  scr.scale(Math.sign(c || 1) * Math.max(.015, Math.abs(c)), 1);
+  scr.scale(Math.max(.015, Math.abs(c)), 1);
   scr.drawImage(img, -R, -R, 2 * R, 2 * R);
   scr.fillStyle = `rgba(0,0,0,${.4 * (1 - Math.abs(c))})`; scr.fillRect(-R, -R, 2 * R, 2 * R);
   // A light sweep across the face as it turns

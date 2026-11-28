@@ -1,4 +1,4 @@
-// Easter egg: the GG logo spinning like a thick coin (the back face is the mirror image).
+// Easter egg: the GG logo spinning like a thick coin (both faces read the right way round).
 // Not in the APPS list, so tilting never lands on it. The control page shows it with eggShow(true)
 // (cmd "gg"); switching to any app, by tilt or from the page, ends it. See main.cpp.
 #include <math.h>
@@ -38,7 +38,7 @@ struct GgApp : App {
     const float off = T * .5f * si;                     // where the front face sits, left/right of centre
     const float faceOff = co >= 0 ? off : -off;         // the face pointing at the viewer
     const float rimHalf = fabsf(off);
-    const float sxk = HALF / (R * (co >= 0 ? ac : -ac)); // source px per screen px; negative = mirrored back
+    const float sxk = HALF / (R * ac);                  // source px per screen px; the back isn't mirrored
     const float syk = HALF / R;
     const uint32_t k = (uint32_t)(256 * (1 - .4f * (1 - ac)));   // darker as it turns edge-on
     const uint16_t rim = rimColor((58 + 22 * ac) / 100.f);
