@@ -467,6 +467,8 @@ const appName = () => state ? state.apps[state.active] || '' : '';
 const isCountdown = n => n === 'Countdown' || n === 'TXT Countdown';
 let formFilled = false;
 function render(s) {
+  // Keep the easter egg in step with the Cubit: it ends there when you switch apps
+  if (s.egg && !egg.on) eggOn(false); else if (!s.egg && state?.egg && egg.on) eggOff(false);
   state = s;
   $('apps').innerHTML = '';
   s.apps.forEach((name, i) => {
@@ -775,6 +777,7 @@ async function runGifJob(job) {
 }
 function updateCaption() {
   if (!state) return;
+  if (egg.on && state.egg) { $('scrNote').textContent = 'Showing GG. Switch apps to end it.'; return; }
   const app = appName();
   if (gifJob && app === 'GIF Player') { $('scrNote').textContent = `Copying the GIF from your Cubit to show it here, ${gifJob.pct}% done.`; return; }
   if (app === 'GIF Player' && gifFailed && gifFailed === (state.gifSum >>> 0)) return;
@@ -870,7 +873,8 @@ function drawGifFrame(now) {
 }
 // ---- Developer easter egg. Ctrl+Shift+G (developer mode only) sets the group picture bouncing like a DVD logo;
 // each click pops it and speeds it up, the third sends it into the cube, which then spins it like a thick coin
-// (the back face is the mirror image). Esc puts the cube back. Preview only; the device itself isn't touched.
+// (the back face is the mirror image). Esc puts the cube back. When connected, the Cubit shows it too
+// (cmd "gg", a hidden app); switching apps there, by tilting or from this page, ends it on both.
 const egg = { on: false, t0: 0, prevSpin: true, img: new Image() };
 egg.img.src = 'img/gg.png';
 function drawEgg(now) {
@@ -898,13 +902,18 @@ function drawEgg(now) {
   scr.fillStyle = g; scr.fillRect(-R, -R, 2 * R, 2 * R);
   scr.restore();
 }
-function eggOn() {
+function eggOn(tell = true) {
+  if (tell && link) cmd({ cmd: 'gg', on: true }).catch(() => {});
   if (!egg.on) egg.prevSpin = anim.spin;
   egg.on = true; egg.t0 = performance.now(); anim.spin = false;
   const tau = Math.PI * 2, r = ((anim.theta % tau) + tau) % tau;   // turn the model to face the viewer
   tween('theta', anim.theta + (r > Math.PI ? tau - r : -r), 900, ease.sine);
 }
-function eggOff() { if (!egg.on) return; egg.on = false; anim.spin = egg.prevSpin; screenDirty = true; }
+function eggOff(tell = true) {
+  if (!egg.on) return;
+  if (tell && link && state?.egg) cmd({ cmd: 'gg', on: false }).catch(() => {});
+  egg.on = false; anim.spin = egg.prevSpin; screenDirty = true; updateCaption();
+}
 
 const ggEl = $('gg'), ggImg = ggEl.querySelector('img');
 const GLOWS = ['#4fd3e3', '#8b6cf2', '#ff7a59', '#ffd166', '#7bd389', '#ef5b7a'];

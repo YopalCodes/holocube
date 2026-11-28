@@ -62,6 +62,8 @@ int activeApp();
 void switchApp(int i);
 void showQr();
 void showAlign();   // border + crosshair for centering the image under the cube (QR_SHOW_MS)
+void eggShow(bool on);   // easter egg: show the hidden GG app over the current one; switching apps ends it
+bool eggActive();
 
 // ---------- Networking ----------
 struct Weather { bool ok; float tempF; float windMph; int code; uint32_t at; };

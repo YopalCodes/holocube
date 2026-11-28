@@ -7,11 +7,27 @@ LGFX_Sprite canvas(&lcd);
 Preferences prefs;
 
 static int cur = 0;
+static bool egg = false;      // the hidden GG app is showing in place of APPS[cur]
+extern App* const GG_APP;
 static uint32_t qrUntil = 0;
 static uint32_t lastDraw = 0;
 int shiftX = LCD_SHIFT_X, shiftY = LCD_SHIFT_Y;
 
 int activeApp() { return cur; }
+bool eggActive() { return egg; }
+static App* current() { return egg ? GG_APP : APPS[cur]; }
+
+void eggShow(bool on) {
+  if (on == egg) { if (on) GG_APP->enter(); return; }   // already showing: restart the spin
+  qrUntil = 0;
+  current()->exit();
+  egg = on;
+  lcd.fillScreen(TFT_BLACK);
+  current()->enter();
+  current()->forceRedraw();
+  Serial.printf("egg -> %s\n", on ? "on" : "off");
+  linkBroadcastState();
+}
 
 void setShift(int x, int y) {
   shiftX = constrain(x, -LCD_SHIFT_MAX, LCD_SHIFT_MAX);
@@ -50,13 +66,14 @@ void setRotationCfg(uint8_t r) {
   lcd.setRotation(r & 7);
   recreateCanvas();
   lcd.fillScreen(TFT_BLACK);
-  APPS[cur]->forceRedraw();
+  current()->forceRedraw();
 }
 
 void switchApp(int i) {
   i = (i % APP_COUNT + APP_COUNT) % APP_COUNT;
   qrUntil = 0;
-  APPS[cur]->exit();
+  current()->exit();   // leaving the GG app ends it for good
+  egg = false;
   cur = i;
   prefs.putUChar("app", cur);
   lcd.fillScreen(TFT_BLACK);
@@ -126,10 +143,10 @@ void loop() {
     if ((int32_t)(now - qrUntil) < 0) return;
     qrUntil = 0;
     lcd.fillScreen(TFT_BLACK);
-    APPS[cur]->forceRedraw();
+    current()->forceRedraw();
   }
 
-  App* a = APPS[cur];
+  App* a = current();
   a->update(now);
   if (!a->direct() && now - lastDraw >= 33) {
     lastDraw = now;

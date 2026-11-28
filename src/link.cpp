@@ -77,6 +77,7 @@ static String stateJson() {
   JsonArray a = d["apps"].to<JsonArray>();
   for (int i = 0; i < APP_COUNT; i++) a.add(APPS[i]->name());
   d["active"] = activeApp();
+  d["egg"] = eggActive();
   d["wifi"] = wifiStatus();
   d["ssid"] = prefs.getString("ssid", "");
   d["mac"] = WiFi.macAddress();
@@ -124,6 +125,7 @@ static void handle(Port p, String& line) {
 
   if (cmd == "info") { send(p, stateJson()); return; }
   if (cmd == "app") { switchApp(d["i"] | 0); send(p, stateJson()); return; }
+  if (cmd == "gg") { eggShow(d["on"] | true); send(p, stateJson()); return; }   // easter egg on/off
   if (cmd == "qr") { showQr(); send(p, reply("ok", "qr")); return; }
   if (cmd == "align") { showAlign(); send(p, reply("ok", "align")); return; }
   if (cmd == "shift") {   // live nudge from the page; shows the alignment pattern
