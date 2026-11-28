@@ -964,6 +964,10 @@ async function init3d() {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(CUBE.s + .4, CUBE.s + .4),
       new THREE.MeshStandardMaterial({ color: 0x07090c, roughness: .35, metalness: .2 }));
     floor.position.set(CUBE.x, CUBE.y, CUBE.z0 + .05); dev.add(floor);
+    // Plate just inside the USB-C opening in the back wall (y = 25), so the hollow base doesn't show through it
+    const portCap = new THREE.Mesh(new THREE.PlaneGeometry(14, 8),
+      new THREE.MeshStandardMaterial({ color: 0x0d1014, roughness: .6, side: THREE.DoubleSide }));
+    portCap.rotation.x = Math.PI / 2; portCap.position.set(56.6, 25.3, 5.3); dev.add(portCap);
 
     // The floating image: the #scr canvas on an upright plane in the middle of the cube, added so black vanishes
     const tex = new THREE.CanvasTexture($('scr'));
